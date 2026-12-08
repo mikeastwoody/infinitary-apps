@@ -552,6 +552,8 @@ enum class PhoneDiagnosticEvent(val raw: String) {
 enum class PhoneDiagnosticDevice(val raw: String) {
     `iphone`("iphone"),
     `ipad`("ipad"),
+    `android_phone`("android_phone"),
+    `android_tablet`("android_tablet"),
     ;
 
     companion object {
