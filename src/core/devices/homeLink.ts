@@ -219,9 +219,14 @@ export type HomeLinkOptions = {
   /**
    * Opens the WebSocket; `dialHome` unless a test stands in its own. It is
    * told the grant's addresses as they stand, and tells `reached` the
-   * address that answered when it is not the grant's `at`.
+   * address that answered when it is not the grant's `at`. `signal` ends a
+   * dial still under way, as when `reachAt` gives it another address.
    */
-  dial?: (grant: DeviceGrant, reached: (at: string) => void) => Promise<WebSocket>;
+  dial?: (
+    grant: DeviceGrant,
+    reached: (at: string) => void,
+    signal?: AbortSignal,
+  ) => Promise<WebSocket>;
   /**
    * The addresses the home offered and the one that answered, once a welcome
    * makes them differ from the grant's (docs/devices.md, "Finding the home
@@ -357,7 +362,7 @@ export class HomeLink {
   private readonly protocolVersion: string;
   /** The spelling its requests are written in to the home that welcomed it. */
   private spelling: Spelling = FIRST_SPELLING;
-  private readonly dial: (grant: DeviceGrant, reached: (at: string) => void) => Promise<WebSocket>;
+  private readonly dial: NonNullable<HomeLinkOptions["dial"]>;
   private readonly now: () => number;
   private readonly retryMs: readonly number[];
   private readonly pingMs: number;
@@ -386,6 +391,10 @@ export class HomeLink {
   /** Whether the welcoming home numbers every push of a replay, a replaced one included. */
   private wholeReplays = false;
   private attempting = false;
+  /** Ends the dial under way, which `reachAt` cuts short. */
+  private dialing: AbortController | null = null;
+  /** `reachAt` came during an attempt: the next one starts as that one ends, with no wait. */
+  private redial = false;
   /** The one attempt right after a drop, before the device says the home is out of reach. */
   private grace = false;
   private dropReason: "lost" | "closed" = "lost";
@@ -420,7 +429,7 @@ export class HomeLink {
     this.grant = options.grant;
     this.reachedAt = options.grant.at;
     this.protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
-    this.dial = options.dial ?? ((grant, reached) => dialHome(grant, { reached }));
+    this.dial = options.dial ?? ((grant, reached, signal) => dialHome(grant, { reached, signal }));
     this.now = options.now ?? Date.now;
     this.retryMs = options.retryMs?.length ? options.retryMs : DEFAULT_RETRY_MS;
     this.pingMs = options.pingMs ?? 10_000;
@@ -559,9 +568,15 @@ export class HomeLink {
       const canKeepCopy = this.options.canKeepCopy ? await this.options.canKeepCopy() : undefined;
       if (this.stopped) return;
       this.reachedAt = this.grant.at;
-      const socket = await this.dial(this.grant, (at) => {
-        this.reachedAt = at;
-      });
+      this.dialing = new AbortController();
+      const socket = await this.dial(
+        this.grant,
+        (at) => {
+          this.reachedAt = at;
+        },
+        this.dialing.signal,
+      );
+      this.dialing = null;
       if (this.stopped) {
         // Closed while the dial was under way: nobody reads this socket. Its
         // handshake is not finished, so ending it raises an error event, and
@@ -577,6 +592,7 @@ export class HomeLink {
       // the home is out of reach from here.
     } finally {
       this.attempting = false;
+      this.dialing = null;
       this.socket = null;
       this.open = null;
     }
@@ -584,6 +600,13 @@ export class HomeLink {
       this.refuseAll();
       return;
     }
+    if (this.redial && !ending.welcomed) {
+      this.redial = false;
+      this.failures = 0;
+      void this.attempt();
+      return;
+    }
+    this.redial = false;
     this.settle(ending);
   }
 
@@ -972,14 +995,20 @@ export class HomeLink {
   /**
    * The person gave another address where the home answered with its key
    * (docs/view.md, "Out of reach: another address"): the grant dials there
-   * first, the addresses it kept after it, and dials at once if it was
-   * waiting to try again. Nothing changes for a grant that reaches its home
-   * through the home's SSH, or while a connection is open.
+   * first, the addresses it kept after it, and dials there at once: a dial
+   * under way is cut short, and a wait to try again ends. Nothing changes
+   * for a grant that reaches its home through the home's SSH, or while a
+   * connection is open.
    */
   reachAt(at: string): void {
     if (this.stopped || this.grant.via === "ssh" || this.open) return;
     this.grant = { ...this.grant, ...keptRoutes(this.grant, at) };
     this.reachedAt = at;
+    if (this.attempting) {
+      this.redial = true;
+      this.dialing?.abort();
+      return;
+    }
     if (!this.retryTimer) return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;

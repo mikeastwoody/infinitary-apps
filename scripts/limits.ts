@@ -277,12 +277,6 @@ export const LIMITS: Record<string, Record<string, LimitEntry>> = {
       "each name and address is a process; the rest go unheard this look, and the next try looks again",
     ),
   },
-  "src/core/devices/pairingAdded.ts": {
-    // The approved plan's "at most two added addresses" (INF-10489, part reach-another-address).
-    ADDED_ADDRESSES_MAX: record(
-      "a third address a window gives pushes out the oldest; Remove in Settings → Devices frees one",
-    ),
-  },
   "src/core/devices/publishedBuilds.ts": {
     MAX_BYTES: physical("file deleted; said as a download that stopped, bound not named"),
   },
@@ -849,6 +843,10 @@ export const LIMITS: Record<string, Record<string, LimitEntry>> = {
   },
   "src/shared/devices.ts": {
     PAIRING_LINK_ALSO_MAX: outside("installed readers refuse more; a link carries the first, the welcome all"),
+    // The approved plan's "at most two added addresses" (INF-10489, part reach-another-address).
+    ADDED_ADDRESSES_MAX: record(
+      "a third address a window gives pushes out the oldest; Remove in Settings → Devices frees one",
+    ),
   },
   "src/shared/emotes.ts": {
     EMOTE_WORDS_MAX: record("refused in words naming 40; nothing shows; resend fewer words"),
