@@ -1297,13 +1297,21 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
         if (open && placed.reopening === settled) placed.reopening = undefined;
         return open;
       })
-      .finally(() => {
-        placed.adopting = undefined;
-        placed.adoptingSince = undefined;
-      });
+      .finally(() => this.adopted(placed));
     placed.reopening = settled;
     placed.adopting = settled.then(() => undefined);
     return placed.adopting;
+  }
+
+  /**
+   * Its adoption or reopen settled: words that came meanwhile waited for it
+   * (`ready`), and a caught-up word given meanwhile found it not ready, so
+   * they go now.
+   */
+  private adopted(placed: Placed): void {
+    placed.adopting = undefined;
+    placed.adoptingSince = undefined;
+    if (this.ready(placed.deviceId, placed.task)) this.host?.caughtUp([placed.task]);
   }
 
   /** Asks that computer to open `spec`, its answer read as one outcome (`openOutcome`). */
@@ -1363,13 +1371,7 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     }
     if (!placed.adopting) {
       placed.adoptingSince = this.options.now();
-      placed.adopting = host.adopt(placed.task).finally(() => {
-        placed.adopting = undefined;
-        placed.adoptingSince = undefined;
-        // Words that came while it was adopted waited for it (`ready`); a
-        // caught-up word given meanwhile found it not ready, so they go now.
-        if (this.ready(placed.deviceId, placed.task)) this.host?.caughtUp([placed.task]);
-      });
+      placed.adopting = host.adopt(placed.task).finally(() => this.adopted(placed));
     }
     try {
       await placed.adopting;
