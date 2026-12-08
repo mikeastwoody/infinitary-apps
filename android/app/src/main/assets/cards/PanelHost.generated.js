@@ -199989,6 +199989,7 @@ ${FRAME_KEYBOARD_SCRIPT}
     ].join("\n");
   }
   const PANEL_SERVER_ACTION = "server.invoke";
+  const PANEL_FILES_SHOW_ACTION = "files.show";
   const PANEL_INTEGRATIONS_ACTION = "integrations";
   const PANEL_DRAFT_MAX = 500;
   const PANEL_CARD_ACTIONS = ["cards.emit", "cards.close", "cards.open"];
@@ -200005,6 +200006,7 @@ ${FRAME_KEYBOARD_SCRIPT}
   const PANEL_OPEN_SETTINGS_ACTION = "point.openSettings";
   const panelDraftSchema = string().max(PANEL_DRAFT_MAX).refine((text) => text.trim().length > 0 && !/[\r\n]/.test(text));
   const PANEL_LINE_PEEK_ACTION = "point.peekLine";
+  const PANEL_KEPT_FILE_ID = /^[0-9a-f]{32}$/;
   const SETTINGS_SECTION_NAMES = {
     general: "General",
     appearance: "Appearance",
@@ -200173,7 +200175,7 @@ ${FRAME_KEYBOARD_SCRIPT}
     /** A turn the model could not finish, in its error's words. */
     object({ kind: literal("failed"), ...line$1, text: string() })
   ]);
-  object({
+  const crewTranscriptSchema = object({
     taskId: string(),
     /** Lines before the first one carried, left out past `CREW_TRANSCRIPT_LINES_MAX`. */
     earlier: number().int().nonnegative(),
@@ -200181,6 +200183,42 @@ ${FRAME_KEYBOARD_SCRIPT}
     /** Moves whenever the lines do, so a re-read that says the same thing is not delivered again. */
     revision: string()
   });
+  const crewTranscriptHeldSchema = object({
+    taskId: string(),
+    revision: string(),
+    unchanged: literal(true)
+  });
+  const crewTranscriptTailSchema = object({
+    taskId: string(),
+    base: string(),
+    earlier: number().int().nonnegative(),
+    from: number().int().nonnegative(),
+    lines: array(crewLineSchema),
+    revision: string()
+  });
+  union([
+    crewTranscriptTailSchema,
+    crewTranscriptSchema,
+    crewTranscriptHeldSchema
+  ]);
+  const transcriptHeld = (read) => typeof read === "object" && read !== null && read.unchanged === true;
+  const transcriptTail = (read) => typeof read === "object" && read !== null && typeof read.from === "number";
+  function withTail(held, tail) {
+    const shift = tail.earlier - held.earlier;
+    if (tail.taskId !== held.taskId || tail.base !== held.revision || shift < 0 || shift + tail.from > held.lines.length)
+      return null;
+    return {
+      taskId: tail.taskId,
+      earlier: tail.earlier,
+      lines: [...held.lines.slice(shift, shift + tail.from), ...tail.lines],
+      revision: tail.revision
+    };
+  }
+  function transcriptAfter(held, read) {
+    if (transcriptHeld(read)) return read.revision === held.revision ? held : null;
+    if (transcriptTail(read)) return withTail(held, read);
+    return read;
+  }
   object({
     taskId: string(),
     /** What it is writing now. */
@@ -208792,8 +208830,11 @@ ${FRAME_KEYBOARD_SCRIPT}
     // tab"): the crewmate's sessions read as a transcript, its running turn's
     // words that its session does not hold yet, and one call's whole result
     // or one picture it holds, read when the tab opens or shows it.
+    // The second argument is the revision the reader holds, as long as its
+    // sessions make it; when the transcript has not moved since, the answer
+    // carries no lines (`crewmate-transcript-held.md`).
     "inf:tasks:crewmate": {
-      request: tuple([string().min(1).max(64)])
+      request: tuple([string().min(1).max(64), string().optional()])
     },
     "inf:tasks:crewmate:live": {
       request: tuple([string().min(1).max(64)])
@@ -209487,12 +209528,20 @@ ${FRAME_KEYBOARD_SCRIPT}
     // The task card's Crewmate tab (docs/task-card-tabs.md, "The Crewmate
     // tab"): the crewmate's sessions as a transcript, re-read when the task
     // or its crewmate's calls move, and each second while it shows, since a
-    // call's result lands in the session after the call's own event. An
-    // answer whose sessions and record did not move is not delivered again.
+    // call's result lands in the session after the call's own event. A
+    // re-read names the revision it holds, so an answer whose sessions and
+    // record did not move carries no lines and is not delivered again, and
+    // one that moved carries only the lines from the first that differs; a
+    // home without those answers sends the whole transcript, which
+    // `sameValue` drops when it did not move.
     "tasks.crewmate": entry({
       channel: "inf:tasks:crewmate",
       args: taskArgs,
-      toRequest: (args) => [args.id],
+      toRequest: (args, _grant, held) => held === void 0 ? [args.id] : [args.id, held],
+      held: {
+        of: (current) => current.revision,
+        after: (current, answer) => transcriptAfter(current, answer)
+      },
       invalidate: {
         events: (event, args) => CREWMATE_EVENTS.has(event.type) && taskIdOf(event) === args.id,
         pollMs: 1e3,
@@ -209751,6 +209800,7 @@ ${FRAME_KEYBOARD_SCRIPT}
       let epoch = 0;
       let current;
       let hasValue = false;
+      let heldUnfit = false;
       const deliver = (value) => {
         epoch += 1;
         current = value;
@@ -209769,14 +209819,26 @@ ${FRAME_KEYBOARD_SCRIPT}
         inFlight = true;
         inFlightLesser = narrows !== void 0 && wholeReaders.size === 0;
         const started = epoch;
-        this.api.read(readName, readArgs(), grant).then((value) => {
+        const held = entry2.held && hasValue && !heldUnfit ? entry2.held.of(current) : void 0;
+        heldUnfit = false;
+        this.api.read(readName, readArgs(), grant, ...held === void 0 ? [] : [held]).then((value) => {
           if (disposed) return;
           if (started !== epoch) {
             if (wantsWhole()) dirty = true;
             return;
           }
-          if (hasValue && sameValue?.(current, value)) return;
-          deliver(value);
+          let next = value;
+          if (held !== void 0 && entry2.held) {
+            next = entry2.held.after(current, value);
+            if (next === current) return;
+            if (next === null) {
+              heldUnfit = true;
+              dirty = true;
+              return;
+            }
+          }
+          if (hasValue && sameValue?.(current, next)) return;
+          deliver(next);
         }).catch((caught) => {
           if (!disposed) {
             const error2 = {
@@ -212089,6 +212151,8 @@ svg { ${pinned} }
       PANEL_OPEN_SETTINGS_ACTION,
       ...card ? [] : ["rail.summarize", "rail.show"],
       ...panel.server ? [PANEL_SERVER_ACTION] : [],
+      // Only the captain's own panel keeps files, as on the desktop (`FramedPanelBody`).
+      ...panel.server && panel.source === "yours" ? [PANEL_FILES_SHOW_ACTION] : [],
       // The app's own panels call no integrations, as on the desktop (`FramedPanelBody`).
       ...panel.source === "app" ? [] : [PANEL_INTEGRATIONS_ACTION]
     ];
@@ -212166,6 +212230,12 @@ svg { ${pinned} }
       const result = await ask("inf:plugins:invoke", [panel.id, call.action, call.input ?? null]);
       if (!result.ok) throw new Error(result.error ?? "The panel's background work refused.");
       return result.result;
+    }
+    if (id2 === PANEL_FILES_SHOW_ACTION && panel.server && panel.source === "yours") {
+      const fileId = value?.id;
+      if (typeof fileId !== "string" || !PANEL_KEPT_FILE_ID.test(fileId)) throw new Error("files.show: a kept file's id");
+      if (!pressed()) return false;
+      return await native({ type: "files", op: "show", id: fileId }) === true;
     }
     if (id2 === PANEL_INTEGRATIONS_ACTION && panel.source !== "app") return ask("inf:plugins:integrations", [panel.id, value]);
     if (id2.startsWith("cards.") || id2 === "card.keep") return onCardAction(id2, value);
