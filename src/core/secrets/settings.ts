@@ -204,11 +204,7 @@ export class SecretsSettings {
   private readonly askedPhones = new Set<string>();
   /** The paired device each waiting enrollment offer came from, by its approval device. */
   private readonly offeredFrom = new Map<string, string>();
-  /**
-   * Asked devices that said they keep no key yet, and what they need first
-   * (`SecretEnrollInput.cannot`): a Windows PC without Windows Hello. Its row
-   * says so until it offers a key or its switch is turned off.
-   */
+  /** Asked devices that keep no key yet and what they need first (`SecretEnrollInput.cannot`), for their row. */
   private readonly needs = new Map<string, "windows-hello">();
   private viewEpoch = 0;
   private readonly asks: SecretAsks;
@@ -582,11 +578,13 @@ export class SecretsSettings {
       ...[...comparing].map(([paired, card]) => ({ paired, state: "comparing" as const, card })),
       ...[...this.askedPhones]
         .filter((paired) => !comparing.has(paired))
-        .map((paired) => {
-          const needs = this.needs.get(paired);
-          return { paired, state: "waiting" as const, ...(needs ? { needs } : {}) };
-        }),
+        .map((paired) => ({ paired, state: "waiting" as const, ...this.needing(paired) })),
     ];
+  }
+
+  private needing(paired: string) {
+    const needs = this.needs.get(paired);
+    return needs ? { needs } : {};
   }
 
   /** The switch on a paired phone turned off before its key enrolled: stop asking, and take down its card. */
@@ -1174,10 +1172,9 @@ export class SecretsSettings {
     const key = input.key;
     if (key === undefined) {
       // A device the captain asked that can keep no key yet says what it needs, for its row.
-      if (paired && this.askedPhones.has(paired) && input.cannot) {
-        const before = this.needs.get(paired);
-        this.needs.set(paired, input.cannot);
-        if (before !== input.cannot) this.options.changed();
+      if (paired && this.askedPhones.has(paired) && input.cannot !== this.needs.get(paired)) {
+        if (input.cannot) this.needs.set(paired, input.cannot);
+        this.options.changed();
       }
       return this.approvals(input.device);
     }
