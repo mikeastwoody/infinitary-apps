@@ -204,6 +204,12 @@ export class SecretsSettings {
   private readonly askedPhones = new Set<string>();
   /** The paired device each waiting enrollment offer came from, by its approval device. */
   private readonly offeredFrom = new Map<string, string>();
+  /**
+   * Asked devices that said they keep no key yet, and what they need first
+   * (`SecretEnrollInput.cannot`): a Windows PC without Windows Hello. Its row
+   * says so until it offers a key or its switch is turned off.
+   */
+  private readonly needs = new Map<string, "windows-hello">();
   private viewEpoch = 0;
   private readonly asks: SecretAsks;
   private readonly appServices: SecretAppServices;
@@ -576,13 +582,17 @@ export class SecretsSettings {
       ...[...comparing].map(([paired, card]) => ({ paired, state: "comparing" as const, card })),
       ...[...this.askedPhones]
         .filter((paired) => !comparing.has(paired))
-        .map((paired) => ({ paired, state: "waiting" as const })),
+        .map((paired) => {
+          const needs = this.needs.get(paired);
+          return { paired, state: "waiting" as const, ...(needs ? { needs } : {}) };
+        }),
     ];
   }
 
   /** The switch on a paired phone turned off before its key enrolled: stop asking, and take down its card. */
   private cancelPhone(paired: string): void {
     this.askedPhones.delete(paired);
+    this.needs.delete(paired);
     for (const [device, from] of this.offeredFrom) {
       if (from !== paired) continue;
       this.offeredFrom.delete(device);
@@ -1161,6 +1171,17 @@ export class SecretsSettings {
   async enroll(input: SecretEnrollInput): Promise<SecretApprovals> {
     // The paired device that asks, so its row in Settings -> Devices carries the switch.
     const paired = askingView();
+    const key = input.key;
+    if (key === undefined) {
+      // A device the captain asked that can keep no key yet says what it needs, for its row.
+      if (paired && this.askedPhones.has(paired) && input.cannot) {
+        const before = this.needs.get(paired);
+        this.needs.set(paired, input.cannot);
+        if (before !== input.cannot) this.options.changed();
+      }
+      return this.approvals(input.device);
+    }
+    if (paired && this.needs.delete(paired)) this.options.changed();
     const owner = await this.ready().catch(() => undefined);
     const current = owner?.protected
       .authority()
@@ -1174,8 +1195,8 @@ export class SecretsSettings {
       owner &&
       (await owner.protected.status()) === "available" &&
       (await owner.protected.canConfirm()) &&
-      approvalKey(input.key) &&
-      (current?.publicKey !== input.key || (!!paired && current.paired !== paired))
+      approvalKey(key) &&
+      (current?.publicKey !== key || (!!paired && current.paired !== paired))
     ) {
       if (paired) this.offeredFrom.set(input.device, paired);
       else this.offeredFrom.delete(input.device);
@@ -1189,10 +1210,10 @@ export class SecretsSettings {
         SECRET_DEVICE_WORDS.enrollTitle(input.label),
         `<p>${label} asks to approve Secrets uses from where it is.</p>
         <p>Check that this code matches the one Infinitary shows on ${label}:</p>
-        <p><code class="inf-mono" style="font-size:14px">${approvalCode(input.key)}</code></p>
+        <p><code class="inf-mono" style="font-size:14px">${approvalCode(key)}</code></p>
         <p>If the codes differ, choose Not now.</p>
-        <p>Each Allow from ${label} needs its own Face ID, Touch ID, passcode or password, for that one use. It never receives a secret, and your saved decisions still apply.</p>
-        ${current && current.publicKey !== input.key ? `<p>This replaces the approvals ${escapeCardText(current.label)} could give before.</p>` : ""}
+        <p>Each Allow from ${label} needs its own Windows Hello, Face ID, Touch ID, passcode or password, for that one use. It never receives a secret, and your saved decisions still apply.</p>
+        ${current && current.publicKey !== key ? `<p>This replaces the approvals ${escapeCardText(current.label)} could give before.</p>` : ""}
         <p>The system will ask you to confirm.</p>`,
         [
           {
@@ -1208,7 +1229,7 @@ export class SecretsSettings {
                       device: input.device,
                       label: input.label,
                       generation: (previous?.generation ?? 0) + 1,
-                      publicKey: input.key,
+                      publicKey: key,
                       ...(paired ? { paired } : {}),
                     },
                   ];

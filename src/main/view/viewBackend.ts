@@ -69,6 +69,7 @@ import {
   type WorkSetupReport,
   workSetupAskSchema,
 } from "@shared/workSetup";
+import type { MacApproverHost } from "../../core/secrets/approverKey";
 import type { SecretClipboard } from "../../core/secrets/clipboard";
 import { BrowserWatches, isBrowserWatchChannel } from "./browserWatches";
 import { skippedAnswersFor } from "./cardAnswerSkipped";
@@ -76,7 +77,7 @@ import { noteWordsUnheard, pressInputFor } from "./cardPressInput";
 import { crewmateFilesUnheard, crewmateLineTooLong } from "./crewmateTabFiles";
 import { homeCardReads } from "./homeCardReads";
 import { signInRequestForHome } from "./legacySignInChannels";
-import { MacApprover, type MacApproverHost } from "./macApprover";
+import { MacApprover } from "./macApprover";
 import { namedCards, namedHere, namedHereError } from "./namedHere";
 import { PairedClipboard } from "./pairedClipboard";
 import { projectsListedFrom } from "./projectsListed";
@@ -394,6 +395,11 @@ const WINDOW_FRONT = contractChange("window-front");
 /** A window that says whether someone is at its computer (`someone-here.md`). */
 const SOMEONE_HERE = contractChange("someone-here");
 
+/** A Mac approver's own Touch ID or password; a Windows PC's signer lends no confirmation. */
+function macAuthentication(host: MacApproverHost | undefined) {
+  return host && "authentication" in host ? host.authentication : undefined;
+}
+
 /** An app that follows its home's version and tells it each step (`app-follows-home.md`). */
 const APP_FOLLOWS = contractChange(APP_FOLLOWS_HOME);
 
@@ -493,7 +499,7 @@ export class ViewBackend {
             workDir: options.workDir,
             deviceId: options.record.grant.deviceId,
             authentication: () =>
-              options.takeOverAuthentication?.() ?? options.approver?.()?.authentication,
+              options.takeOverAuthentication?.() ?? macAuthentication(options.approver?.()),
             words: viewTakeOverWords(options.platform ?? hostPlatform()),
             started: () => options.onMovedHere?.(),
             changed: () => this.changed(),
