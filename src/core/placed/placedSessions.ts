@@ -1366,6 +1366,9 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
       placed.adopting = host.adopt(placed.task).finally(() => {
         placed.adopting = undefined;
         placed.adoptingSince = undefined;
+        // Words that came while it was adopted waited for it (`ready`); a
+        // caught-up word given meanwhile found it not ready, so they go now.
+        if (this.ready(placed.deviceId, placed.task)) this.host?.caughtUp([placed.task]);
       });
     }
     try {
