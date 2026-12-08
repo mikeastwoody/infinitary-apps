@@ -42,7 +42,6 @@ import type {
 } from "@shared/workSecrets";
 import { askingView, askingViewLists } from "../askedFromAView";
 import type { HostSecretsRecovery } from "../host";
-import { escapeCardText } from "../orchestrator/cardText";
 import { hostPlatform } from "../platform";
 import { answersForUse, withoutKept } from "./answersForUse";
 import {
@@ -62,6 +61,7 @@ import type { BrokeredUse, SecretBroker } from "./brokers";
 import { copyView, type SecretClipboard } from "./clipboard";
 import type { KeyringPassword } from "./custody";
 import { SecretUsesElsewhere } from "./elsewhere";
+import { ApproverNeeds, enrollCardBody } from "./enrollment";
 import {
   askingWindow,
   fromAnotherWindow,
@@ -204,8 +204,7 @@ export class SecretsSettings {
   private readonly askedPhones = new Set<string>();
   /** The paired device each waiting enrollment offer came from, by its approval device. */
   private readonly offeredFrom = new Map<string, string>();
-  /** Asked devices that keep no key yet and what they need first (`SecretEnrollInput.cannot`), for their row. */
-  private readonly needs = new Map<string, "windows-hello">();
+  private readonly needs = new ApproverNeeds();
   private viewEpoch = 0;
   private readonly asks: SecretAsks;
   private readonly appServices: SecretAppServices;
@@ -578,13 +577,8 @@ export class SecretsSettings {
       ...[...comparing].map(([paired, card]) => ({ paired, state: "comparing" as const, card })),
       ...[...this.askedPhones]
         .filter((paired) => !comparing.has(paired))
-        .map((paired) => ({ paired, state: "waiting" as const, ...this.needing(paired) })),
+        .map((paired) => ({ paired, state: "waiting" as const, ...this.needs.of(paired) })),
     ];
-  }
-
-  private needing(paired: string) {
-    const needs = this.needs.get(paired);
-    return needs ? { needs } : {};
   }
 
   /** The switch on a paired phone turned off before its key enrolled: stop asking, and take down its card. */
@@ -1170,15 +1164,9 @@ export class SecretsSettings {
     // The paired device that asks, so its row in Settings -> Devices carries the switch.
     const paired = askingView();
     const key = input.key;
-    if (key === undefined) {
-      // A device the captain asked that can keep no key yet says what it needs, for its row.
-      if (paired && this.askedPhones.has(paired) && input.cannot !== this.needs.get(paired)) {
-        if (input.cannot) this.needs.set(paired, input.cannot);
-        this.options.changed();
-      }
-      return this.approvals(input.device);
-    }
-    if (paired && this.needs.delete(paired)) this.options.changed();
+    if (paired && this.needs.heard(paired, input, this.askedPhones.has(paired)))
+      this.options.changed();
+    if (key === undefined) return this.approvals(input.device);
     const owner = await this.ready().catch(() => undefined);
     const current = owner?.protected
       .authority()
@@ -1201,17 +1189,10 @@ export class SecretsSettings {
         if (paired) this.askedPhones.delete(paired);
         this.offeredFrom.delete(input.device);
       };
-      const label = escapeCardText(input.label);
       this.offer(
         `enroll-${input.device}`,
         SECRET_DEVICE_WORDS.enrollTitle(input.label),
-        `<p>${label} asks to approve Secrets uses from where it is.</p>
-        <p>Check that this code matches the one Infinitary shows on ${label}:</p>
-        <p><code class="inf-mono" style="font-size:14px">${approvalCode(key)}</code></p>
-        <p>If the codes differ, choose Not now.</p>
-        <p>Each Allow from ${label} needs its own Windows Hello, Face ID, Touch ID, passcode or password, for that one use. It never receives a secret, and your saved decisions still apply.</p>
-        ${current && current.publicKey !== key ? `<p>This replaces the approvals ${escapeCardText(current.label)} could give before.</p>` : ""}
-        <p>The system will ask you to confirm.</p>`,
+        enrollCardBody(input, key, current),
         [
           {
             label: SECRET_DEVICE_WORDS.confirm,
