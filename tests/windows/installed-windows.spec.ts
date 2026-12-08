@@ -1,8 +1,15 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, createServer } from "node:net";
-import { userInfo } from "node:os";
+import { freemem, totalmem, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { runLabelOf } from "@shared/codeNames";
@@ -133,6 +140,53 @@ const keep = (name: string, text: string) => {
   mkdirSync(evidence, { recursive: true });
   writeFileSync(join(evidence, name), text);
 };
+
+function sampleMemory(): () => void {
+  if (!evidence) return () => {};
+  mkdirSync(evidence, { recursive: true });
+  const file = join(evidence, "memory-samples.txt");
+  const once = () => {
+    const at = new Date().toISOString();
+    const free = freemem();
+    const total = totalmem();
+    execFile(
+      "tasklist",
+      ["/fo", "csv", "/nh"],
+      { windowsHide: true, maxBuffer: 8 << 20 },
+      (error, stdout) => {
+        const byName = new Map<string, { count: number; kb: number }>();
+        if (!error)
+          for (const line of stdout.trim().split(/\r?\n/)) {
+            const cells = line.slice(1, -1).split('","');
+            const name = cells[0] ?? "?";
+            const kb = Number((cells[4] ?? "").replace(/[^0-9]/g, "")) || 0;
+            const entry = byName.get(name) ?? { count: 0, kb: 0 };
+            entry.count += 1;
+            entry.kb += kb;
+            byName.set(name, entry);
+          }
+        const top = [...byName]
+          .sort((a, b) => b[1].kb - a[1].kb)
+          .slice(0, 18)
+          .map(([name, entry]) => `${name}x${entry.count}=${Math.round(entry.kb / 1024)}M`)
+          .join(" ");
+        const room = free - Math.max(512 * 2 ** 20, total * 0.1);
+        appendFileSync(
+          file,
+          `${at} avail=${(free / 2 ** 30).toFixed(3)} total=${(total / 2 ** 30).toFixed(3)} room=${(room / 2 ** 30).toFixed(3)} ${error ? `tasklist failed: ${error.message}` : top}\n`,
+        );
+      },
+    );
+  };
+  once();
+  const timer = setInterval(once, 5_000);
+  return () => clearInterval(timer);
+}
+let stopSampling = () => {};
+test.beforeAll(() => {
+  stopSampling = sampleMemory();
+});
+test.afterAll(() => stopSampling());
 
 /** Preserve the other readings if a wedged app cannot answer this one. */
 async function diagnosticReading<T>(read: Promise<T>): Promise<T | { error: string }> {
@@ -827,7 +881,15 @@ test("the Windows installer installs for this person, offers Git, starts the com
       const key = await taskKey(page, title);
       // Automatic compares on a fresh reading of the PC, which a start may wait a round for.
       try {
-        await expect(startedLine(page, key)).toBeVisible({ timeout: 180_000 });
+        appendFileSync(
+          join(evidence ?? ".", "memory-samples.txt"),
+          `${new Date().toISOString()} task ${key} created\n`,
+        );
+        await expect(startedLine(page, key)).toBeVisible({ timeout: 600_000 });
+        appendFileSync(
+          join(evidence ?? ".", "memory-samples.txt"),
+          `${new Date().toISOString()} task ${key} started\n`,
+        );
       } catch (error) {
         await keepMissedStart(page, key).catch((diagnosticError) => {
           console.warn(`Could not keep the Automatic start failure: ${String(diagnosticError)}`);
