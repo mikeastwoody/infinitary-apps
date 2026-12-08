@@ -1307,13 +1307,14 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
   }
 
   /**
-   * An adoption or reopen that no caller follows with its own caught-up word
-   * settled: words that came meanwhile waited for it (`ready`), so they go
-   * now. One word per settle: each also puts back in-flight rows no turn
-   * took yet (`placedCaughtUp`), so a second word could send a row twice.
+   * An adoption or owed reopen settled: words that came meanwhile waited for
+   * it (`ready`), so they go now. Only the lane goes: the caught-up word
+   * (`release`) puts back in-flight rows no turn holds, and here the sweep
+   * that asked for this open may still be delivering one, so it would go
+   * twice.
    */
   private settledHere(placed: Placed): void {
-    if (this.ready(placed.deviceId, placed.task)) this.host?.caughtUp([placed.task]);
+    if (this.ready(placed.deviceId, placed.task)) this.host?.settled(placed.task);
   }
 
   /** Asks that computer to open `spec`, its answer read as one outcome (`openOutcome`). */
