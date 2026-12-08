@@ -771,7 +771,7 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     conversationsHeld?.host.stopping();
     link.close();
     policyReport?.stop();
-    void policyOwner.then((owner) => owner.stop());
+    void policyOwner.then((owner) => owner.stop()).catch(() => undefined);
     clearInterval(alive);
     resources.dispose();
     takeOver?.dispose();
@@ -1356,17 +1356,25 @@ export function startHelper(options: StartHelperOptions): StartHelperOutcome {
     ...(options.now ? { now: options.now } : {}),
   });
   takeOver.start();
-  void Promise.all([checkingRollback, policyOwner]).then(([, owner]) => {
-    if (stopped) return;
-    policyReport = reportPolicy(owner, {
-      say: (policy) => link.invoke("inf:work:policy", [policy]),
-      heard: () =>
-        !stopped &&
-        link.state().contact === "in-reach" &&
-        listsChange(link.state().homeChanges, MANAGED_POLICY),
-    });
-    link.start();
-  });
+  void Promise.all([checkingRollback, policyOwner]).then(
+    ([, owner]) => {
+      if (stopped) return;
+      policyReport = reportPolicy(owner, {
+        say: (policy) => link.invoke("inf:work:policy", [policy]),
+        heard: () =>
+          !stopped &&
+          link.state().contact === "in-reach" &&
+          listsChange(link.state().homeChanges, MANAGED_POLICY),
+      });
+      link.start();
+    },
+    (error: unknown) => {
+      // Without its policy this computer cannot tell what its administrator
+      // turned off, so it does not reach its home; the log says why.
+      // i18n-exempt: a line in that computer's own log, never shown
+      log(`could not read this computer's administrator policy: ${String(error)}`);
+    },
+  );
   const unsubTailscale = options.tailscale?.subscribe((status) => {
     if (!stopped && link.state().contact === "in-reach") {
       void link.invoke("inf:work:tailscale", [status]).catch(() => undefined);
