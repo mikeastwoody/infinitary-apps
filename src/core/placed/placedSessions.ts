@@ -1302,19 +1302,8 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
         placed.adoptingSince = undefined;
       });
     placed.reopening = settled;
-    placed.adopting = settled.then(() => undefined);
+    placed.adopting = settled.then(() => void (owed && this.host?.settled(placed.task)));
     return placed.adopting;
-  }
-
-  /**
-   * An adoption or owed reopen settled: words that came meanwhile waited for
-   * it (`ready`), so they go now. Only the lane goes: the caught-up word
-   * (`release`) puts back in-flight rows no turn holds, and here the sweep
-   * that asked for this open may still be delivering one, so it would go
-   * twice.
-   */
-  private settledHere(placed: Placed): void {
-    if (this.ready(placed.deviceId, placed.task)) this.host?.settled(placed.task);
   }
 
   /** Asks that computer to open `spec`, its answer read as one outcome (`openOutcome`). */
@@ -1377,11 +1366,10 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
       placed.adopting = host.adopt(placed.task).finally(() => {
         placed.adopting = undefined;
         placed.adoptingSince = undefined;
-        this.settledHere(placed);
       });
     }
     try {
-      await placed.adopting;
+      await placed.adopting.then(() => host.settled(placed.task));
     } catch (caught) {
       this.log(`could not open ${placed.task}'s conversation here: ${errorText(caught)}`);
       throw new NotHeldHere(
@@ -1528,7 +1516,7 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     const session = heldSession(placed);
     if (!placed.reopenOwed || !session || session.isStreaming()) return;
     placed.reopenOwed = false;
-    void this.reopen(placed, session, placed.deviceId, true).then(() => this.settledHere(placed));
+    void this.reopen(placed, session, placed.deviceId, true);
   }
 
   /**
