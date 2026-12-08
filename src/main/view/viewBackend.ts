@@ -1072,7 +1072,8 @@ export class ViewBackend {
   front(inFront: boolean): void {
     this.inFront = inFront;
     this.sayFront(inFront);
-    if (!inFront) this.follows.noticed();
+    if (inFront) this.approver.inFront();
+    else this.follows.noticed();
   }
 
   /**
