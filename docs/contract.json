@@ -133900,6 +133900,26 @@
                               "properties": {
                                 "type": {
                                   "type": "string",
+                                  "const": "firstmate_writing"
+                                },
+                                "askId": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "askId",
+                                "text"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
                                   "const": "task_changed"
                                 },
                                 "taskId": {
@@ -139995,6 +140015,26 @@
             },
             "required": [
               "type",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "firstmate_writing"
+              },
+              "askId": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "askId",
               "text"
             ]
           },
