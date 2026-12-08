@@ -4,6 +4,7 @@ import { Button } from "../design";
 import type { ViewMac } from "../devices/viewWords";
 import { TailscaleWayRow } from "./DevicesLinks";
 import { joinedWhen } from "./devicesWords";
+import { ReachAnotherAddress } from "./ReachAnotherAddress";
 import "./devices.css";
 import * as m from "@shared/i18n/messages.generated";
 import { SECTION_GAP, SectionLabel } from "./settingRows";
@@ -13,7 +14,8 @@ import { SteppedDownNote, TakeOverSection, TwoHomesNote } from "./TakeOverSectio
  * Settings -> Devices on a Mac that controls Firstmate on another (design
  * skill `components/devices/RemoteControl`, docs/view.md): which Mac, when
  * this one joined it and at what address, and Leave, which asks once in
- * place with Stay focused so Enter never leaves.
+ * place with Stay focused so Enter never leaves. While it is out of reach,
+ * Reach <name> at another address sits under the row.
  */
 export function ControllingTab({
   mac,
@@ -62,6 +64,12 @@ export function ControllingTab({
             // The window starts over as this Mac's own first launch.
             void window.infinitary.devices.leave().catch(() => setLeaving(false));
           }}
+        />
+      )}
+      {mac.reachesAnother && (
+        <ReachAnotherAddress
+          name={mac.name}
+          away={mac.contact === "lost" || mac.contact === "closed"}
         />
       )}
       {localTailscale && (

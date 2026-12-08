@@ -5,6 +5,7 @@ import { thisDeviceUser } from "@core/devices/deviceUser";
 import { dialHome, HomeKeyMismatchError, PairRefusedError, probeHome } from "@core/devices/dial";
 import { FirstMates, OWN, PRIMARY, runsWorkFor } from "@core/devices/firstMates";
 import { type Joined, JoinedHome } from "@core/devices/joinedHome";
+import { keepInWorkFolder, reachAnother } from "@core/devices/reachAnother";
 import { foldProof, windowFromWork, workFromWindow } from "@core/helper/fromWindow";
 import { homeDialOptions } from "@core/helper/route";
 import type { Launcher } from "@core/helper/serviceLifecycle";
@@ -25,6 +26,7 @@ import {
   linkDialingFirst,
   linkNamesPrivateToo,
   parsePairingLink,
+  type ReachAtAnswer,
   systemRunsWork,
   type ThisMac,
 } from "@shared/devices";
@@ -986,6 +988,32 @@ export class Shell {
       this.reaching = null;
     });
     return this.reaching;
+  }
+
+  /**
+   * Try it under the Controlling row (docs/view.md, "Out of reach: another
+   * address"): one dial of the typed address, pinned to the shown first
+   * mate's key. Only an answer with that key keeps it, as `at` in this
+   * window's grant and, for the first mate this computer runs work for, its
+   * work's; the window then dials there and gives the home that address
+   * once welcomed. Another key or no answer keeps nothing.
+   */
+  async reachAt(text: string): Promise<ReachAtAnswer> {
+    const shown = this.shownView();
+    const store = shown ? this.firstMates.store(shown.id) : null;
+    const record = store?.read();
+    if (!shown || !store || !record) return { outcome: "no-route" };
+    const work = shown.id === PRIMARY ? this.options.work : undefined;
+    return reachAnother(
+      text,
+      record.grant,
+      (at, homeKey) => probeHome({ at }, homeKey, { timeoutMs: REACH_CHECK_MS }),
+      (routes) => {
+        store.routes(routes.at, routes.also);
+        if (work) keepInWorkFolder(work.dataDir, record.grant.homeKey, routes.at);
+        shown.view.reachAt(routes.at);
+      },
+    );
   }
 
   private async readOwnName(): Promise<void> {
