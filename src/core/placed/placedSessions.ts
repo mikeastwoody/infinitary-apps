@@ -1297,20 +1297,22 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
         if (open && placed.reopening === settled) placed.reopening = undefined;
         return open;
       })
-      .finally(() => this.adopted(placed));
+      .finally(() => {
+        placed.adopting = undefined;
+        placed.adoptingSince = undefined;
+      });
     placed.reopening = settled;
     placed.adopting = settled.then(() => undefined);
     return placed.adopting;
   }
 
   /**
-   * Its adoption or reopen settled: words that came meanwhile waited for it
-   * (`ready`), and a caught-up word given meanwhile found it not ready, so
-   * they go now.
+   * An adoption or reopen that no caller follows with its own caught-up word
+   * settled: words that came meanwhile waited for it (`ready`), so they go
+   * now. One word per settle: each also puts back in-flight rows no turn
+   * took yet (`placedCaughtUp`), so a second word could send a row twice.
    */
-  private adopted(placed: Placed): void {
-    placed.adopting = undefined;
-    placed.adoptingSince = undefined;
+  private settledHere(placed: Placed): void {
     if (this.ready(placed.deviceId, placed.task)) this.host?.caughtUp([placed.task]);
   }
 
@@ -1371,7 +1373,11 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     }
     if (!placed.adopting) {
       placed.adoptingSince = this.options.now();
-      placed.adopting = host.adopt(placed.task).finally(() => this.adopted(placed));
+      placed.adopting = host.adopt(placed.task).finally(() => {
+        placed.adopting = undefined;
+        placed.adoptingSince = undefined;
+        this.settledHere(placed);
+      });
     }
     try {
       await placed.adopting;
@@ -1521,7 +1527,7 @@ export class PlacedSessions implements PlacedWork, CrewMachines {
     const session = heldSession(placed);
     if (!placed.reopenOwed || !session || session.isStreaming()) return;
     placed.reopenOwed = false;
-    void this.reopen(placed, session, placed.deviceId, true);
+    void this.reopen(placed, session, placed.deviceId, true).then(() => this.settledHere(placed));
   }
 
   /**
