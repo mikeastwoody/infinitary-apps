@@ -40,10 +40,10 @@ import {
   releaseTaskRemote,
   taskRemoteName,
 } from "./git";
-import { setSparseCheckout, sparsePatternsAt } from "./sparseCheckout";
 import { countChangeLines, type LineTotals } from "./lineCount";
 import { landBesideFolder } from "./localLand";
 import { composedName, requireNamedRange } from "./naming";
+import { setSparseCheckout, sparsePatternsAt } from "./sparseCheckout";
 import {
   defaultTaskBranch,
   markedTaskBranch,
