@@ -227973,7 +227973,8 @@ ${startersHtml()}`;
     rigor: rigorSchema.optional(),
     requireChecks: boolean().optional(),
     workingBranch: workingBranchSchema.optional(),
-    ownPlaceCommands: array(string().trim().min(1)).optional()
+    ownPlaceCommands: array(string().trim().min(1)).optional(),
+    sparseCheckout: array(string().trim().min(1).max(500)).min(1).max(50).optional()
   });
   const PROJECT_FILE_SETTING_KEYS = [
     "scope",
