@@ -121,7 +121,18 @@ export const projectSettingsFileSchema = z.strictObject({
   requireChecks: z.boolean().optional(),
   workingBranch: workingBranchSchema.optional(),
   ownPlaceCommands: z.array(z.string().trim().min(1)).optional(),
+  sparseCheckout: z.array(z.string().trim().min(1).max(500)).min(1).max(50).optional(),
 });
+
+/**
+ * The non-cone sparse-checkout patterns a settings file's text lists for the
+ * working copies made from it (docs/project-files.md, "Settings"), such as
+ * `["/*", "!/marketing/"]`; none for a faulty file or one that lists none.
+ */
+export function sparseCheckoutOf(text: string): string[] {
+  if (jsonFaults(PROJECT_SETTINGS_PATH, text, projectSettingsFileSchema).length > 0) return [];
+  return projectSettingsFileSchema.parse(JSON.parse(text)).sparseCheckout ?? [];
+}
 
 /**
  * The commands a settings file's text lists as taking their own place, each
@@ -436,10 +447,11 @@ export function settingsOf(
   if (fault || !("text" in blob)) return { faults: fault ? [fault] : [] };
   const faults = jsonFaults(PROJECT_SETTINGS_PATH, blob.text, projectSettingsFileSchema);
   if (faults.length > 0) return { faults };
-  // The listed commands are no setting the app lays over its own: only the load wrapper reads them.
+  // The listed commands and sparse patterns are no setting the app lays over its own: only the load wrapper and the copy keeper read them.
   const {
     $schema: _link,
     ownPlaceCommands: _own,
+    sparseCheckout: _sparse,
     ...settings
   } = projectSettingsFileSchema.parse(JSON.parse(blob.text));
   return { settings };

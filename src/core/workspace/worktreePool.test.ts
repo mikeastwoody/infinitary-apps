@@ -121,6 +121,66 @@ async function closeTask(workspace: WorkspaceService, ws: TaskWorkspace) {
   return retired;
 }
 
+/** A project whose settings file lists the sparse-checkout patterns and which holds a large folder. */
+async function sparseProject(patterns: string[] | null): Promise<string> {
+  const repo = await project();
+  mkdirSync(join(repo, "marketing"), { recursive: true });
+  writeFileSync(join(repo, "marketing", "store.png"), "big\n");
+  if (patterns) {
+    mkdirSync(join(repo, ".infinitary"), { recursive: true });
+    writeFileSync(
+      join(repo, ".infinitary", "settings.json"),
+      JSON.stringify({ sparseCheckout: patterns }),
+    );
+  }
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "--quiet", "-m", "add marketing"]);
+  return repo;
+}
+
+const MARKETING_OUT = ["/*", "!/marketing/"];
+
+describe("a project's configured sparse-checkout on new and reused trees", () => {
+  it("leaves a new tree without the trimmed folder and keeps every file in git", async () => {
+    const repo = await sparseProject(MARKETING_OUT);
+    const { workspace } = service();
+    const made = await workspace.createTaskWorktree("ffff1111", repo);
+    expect(made.acquired?.source).toBe("new");
+    expect(existsSync(join(made.cwd, "README.md"))).toBe(true);
+    expect(existsSync(join(made.cwd, "marketing"))).toBe(false);
+    expect(await git(made.cwd, ["status", "--porcelain"])).toBe("");
+    expect(await git(made.cwd, ["symbolic-ref", "--short", "HEAD"])).toBe("fm/task-ffff1111");
+  });
+
+  it("trims a reused tree even when its last task widened it", async () => {
+    const repo = await sparseProject(MARKETING_OUT);
+    const { workspace } = service();
+    const first = await workspace.createTaskWorktree("ffff2221", repo);
+    await git(first.cwd, ["sparse-checkout", "disable"]);
+    expect(existsSync(join(first.cwd, "marketing", "store.png"))).toBe(true);
+    await closeTask(workspace, first);
+
+    const second = await workspace.createTaskWorktree("ffff2222", repo);
+    expect(second.acquired?.source).toBe("pool");
+    expect(existsSync(join(second.cwd, "marketing"))).toBe(false);
+    expect(existsSync(join(second.cwd, "README.md"))).toBe(true);
+    expect(await git(second.cwd, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("restores every file in a reused tree when the project lists no patterns", async () => {
+    const repo = await sparseProject(null);
+    const { workspace } = service();
+    const first = await workspace.createTaskWorktree("ffff3331", repo);
+    await git(first.cwd, ["sparse-checkout", "set", "--no-cone", ...MARKETING_OUT]);
+    expect(existsSync(join(first.cwd, "marketing"))).toBe(false);
+    await closeTask(workspace, first);
+
+    const second = await workspace.createTaskWorktree("ffff3332", repo);
+    expect(second.acquired?.source).toBe("pool");
+    expect(existsSync(join(second.cwd, "marketing", "store.png"))).toBe(true);
+  });
+});
+
 describe("warm worktree pool: a closed task's tree is reused, never dirty", () => {
   it("hands the next task the returned tree, clean on its own branch, dependencies intact, the last task's work saved", async () => {
     const repo = await project();

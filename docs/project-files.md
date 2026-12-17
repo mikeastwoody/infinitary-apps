@@ -10,7 +10,7 @@ Everything the app grants stays in the app; a file can declare a rule but never 
 
 ```
 .infinitary/
-  settings.json         the repository's scope, rigor, requireChecks, workingBranch and ownPlaceCommands
+  settings.json         the repository's scope, rigor, requireChecks, workingBranch, ownPlaceCommands and sparseCheckout
   rules/
     outside-intake.json  the rule's name and when it runs
     outside-intake.md    its prompt, as the first mate gets it
@@ -47,7 +47,8 @@ Its JSON Schemas for editors are rendered from it into `docs-site/public/schemas
   "rigor": "reviewed",
   "requireChecks": true,
   "workingBranch": "staging",
-  "ownPlaceCommands": ["pnpm check:changed", "pnpm test:repeats"]
+  "ownPlaceCommands": ["pnpm check:changed", "pnpm test:repeats"],
+  "sparseCheckout": ["/*", "!/marketing/"]
 }
 ```
 
@@ -59,6 +60,12 @@ Its JSON Schemas for editors are rendered from it into `docs-site/public/schemas
 
 It may also list `ownPlaceCommands`: the commands that take their own place in a computer's load line, each the program and its leading arguments.
 The list is no setting the app lays over its own, so Settings shows nothing for it and no Apply waits on it: only `infinitary-load-axi run` reads it, from the working copy it runs in, and starts a listed command at once, with no hold (`docs/heavy-runs.md`, "A listed command").
+An app from before the list reads a file naming it as faulty and keeps the settings it last applied.
+
+It may also list `sparseCheckout`: non-cone sparse-checkout patterns (up to 50), such as `["/*", "!/marketing/"]`, for the working copies made from it.
+The list is no setting the app lays over its own, so Settings shows nothing for it and no Apply waits on it: the copy keeper reads it from the commit a task's copy starts at (`src/core/workspace/sparseCheckout.ts`) and sets it on every new copy before its files are written, and on every copy reused from the warm pool, which otherwise comes back with whatever its last task left.
+A project that lists none gets every file, in a reused copy too.
+Git still holds every file: a task that reads a left-out path widens its own copy with `git sparse-checkout disable`.
 An app from before the list reads a file naming it as faulty and keeps the settings it last applied.
 
 The settings stay with their repository, as in the app: in a project of two repositories, one file sets only its own.

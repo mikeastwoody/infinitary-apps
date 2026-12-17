@@ -40,6 +40,7 @@ import {
   releaseTaskRemote,
   taskRemoteName,
 } from "./git";
+import { setSparseCheckout, sparsePatternsAt } from "./sparseCheckout";
 import { countChangeLines, type LineTotals } from "./lineCount";
 import { landBesideFolder } from "./localLand";
 import { composedName, requireNamedRange } from "./naming";
@@ -767,8 +768,11 @@ export class WorkspaceService {
       const checkout = existing ? [branch] : ["-b", branch, base.sha];
       const add = existing ? [cwd, branch] : ["-b", branch, cwd, base.sha];
       let source: WorktreeAcquisition["source"] = "new";
+      const sparse = await sparsePatternsAt(repo, base.sha);
       if (this.pool && (await this.pool.acquire(repo, cwd))) {
         try {
+          // Set before the checkout so the files it writes are only the kept ones.
+          await setSparseCheckout(cwd, sparse);
           await git(cwd, ["checkout", "--quiet", ...checkout]);
           source = "pool";
         } catch (caught) {
@@ -777,7 +781,14 @@ export class WorkspaceService {
           await git(repo, ["worktree", "prune"]);
         }
       }
-      if (source === "new") await git(repo, ["worktree", "add", ...add]);
+      if (source === "new") {
+        if (sparse.length === 0) await git(repo, ["worktree", "add", ...add]);
+        else {
+          await git(repo, ["worktree", "add", "--no-checkout", ...add]);
+          await setSparseCheckout(cwd, sparse);
+          await git(cwd, ["checkout", "--quiet", branch]);
+        }
+      }
       if (remote) await inheritWorktreeRemotes(repo, cwd, remote);
       await markTaskBranch(repo, branch, taskId);
       return {

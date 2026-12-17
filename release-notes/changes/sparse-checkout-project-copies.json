@@ -1,0 +1,9 @@
+{
+  "entries": [],
+  "exclusions": [
+    {
+      "id": "sparse-checkout-project-copies",
+      "reason": "A project can list sparse-checkout patterns in its settings file so new and reused working copies leave out a large folder; it saves disk and changes nothing a person sees on screen."
+    }
+  ]
+}
